@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-white font-sans text-ink antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  h1, h2, h3, h4 {
+    @apply font-heading text-navy-900;
+    letter-spacing: -0.015em;
+  }
+  ::selection {
+    @apply bg-brand-orange/20 text-navy-900;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-orange ring-offset-2;
+  }
+  [id] {
+    scroll-margin-top: 6.5rem;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-5 py-3 text-[0.9375rem] font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  /* Brand orange fill with navy label (AA contrast). */
+  .btn-accent {
+    @apply btn bg-brand-orange text-navy-900 shadow-[0_6px_16px_-6px_rgba(255,101,0,0.55)] hover:-translate-y-px hover:bg-[#FF7A21] hover:shadow-[0_10px_22px_-8px_rgba(255,101,0,0.6)];
+  }
+  .btn-primary {
+    @apply btn bg-navy-900 text-white hover:-translate-y-px hover:bg-navy-800 hover:shadow-lift;
+  }
+  .btn-outline {
+    @apply btn border border-navy-900/15 bg-white text-navy-900 hover:border-navy-900/30 hover:bg-navy-50;
+  }
+  .btn-ghost-light {
+    @apply btn border border-white/25 text-white hover:bg-white/10;
+  }
+  .eyebrow {
+    @apply inline-flex items-center gap-2 text-[0.75rem] font-bold uppercase tracking-[0.16em] text-brand-orange-ink;
+  }
+  .eyebrow::before {
+    content: '';
+    @apply h-px w-6 bg-brand-orange;
+  }
+  .section {
+    @apply py-20 md:py-28;
+  }
+  .card {
+    @apply rounded-2xl border border-line bg-white shadow-soft;
+  }
+  .field-label {
+    @apply mb-1.5 block text-sm font-semibold text-navy-900;
+  }
+  .field {
+    @apply block w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-[0.9375rem] text-navy-900 placeholder:text-ink-soft transition-colors focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15 aria-[invalid=true]:border-red-500 aria-[invalid=true]:ring-red-500/10;
+  }
+  .field-error {
+    @apply mt-1.5 text-[0.8125rem] font-medium text-red-600;
+  }
+  .link-arrow {
+    @apply inline-flex items-center gap-1.5 text-sm font-semibold text-navy-900 transition-colors hover:text-brand-orange-ink;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  .text-pretty {
+    text-wrap: pretty;
+  }
+  .bg-grid {
+    background-image: linear-gradient(to right, rgba(11, 45, 85, 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(11, 45, 85, 0.05) 1px, transparent 1px);
+    background-size: 48px 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
