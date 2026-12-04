@@ -42,7 +42,7 @@ export default async function AboutPage() {
           </Reveal>
           <Reveal delay={0.1} className="grid grid-cols-5 gap-4">
             <div className="relative col-span-3 aspect-[3/4] overflow-hidden rounded-2xl">
-              <Image src="/images/about-meeting.jpg" alt="Consultation meeting at the FilingsOne office" fill sizes="(min-width:1024px) 340px, 60vw" className="object-cover" />
+              <Image src="/images/about-meeting.jpg" alt="Modern office meeting room" fill sizes="(min-width:1024px) 340px, 60vw" className="object-cover" />
             </div>
             <div className="col-span-2 flex flex-col gap-4 pt-12">
               <div className="relative aspect-[3/4] overflow-hidden rounded-2xl">

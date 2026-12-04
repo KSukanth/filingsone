@@ -129,7 +129,7 @@ const allServices: Service[] = [
     shortName: 'Income Tax',
     icon: 'Landmark',
     image: '/images/svc-income-tax.jpg',
-    imageAlt: 'Tax consultant discussing income tax filing with a client',
+    imageAlt: 'Professional signing income tax documents',
     summary: 'Manage your income tax and TDS requirements with professional filing and tax compliance assistance.',
     highlights: ['Individual Income Tax Returns', 'Business Income Tax Returns', 'TDS Return Filing', 'Income Tax Notice Handling'],
     includes: [
@@ -199,7 +199,7 @@ const allServices: Service[] = [
     shortName: 'ROC Compliance',
     icon: 'ShieldCheck',
     image: '/images/svc-roc.jpg',
-    imageAlt: 'Compliance team reviewing statutory filings in a meeting room',
+    imageAlt: 'Application form on a clipboard beside a laptop',
     summary: 'Stay organised with professional corporate, statutory and employee-related compliance support.',
     highlights: ['ROC Filings', 'MCA Compliance', 'ESI Compliance', 'EPF Compliance', 'Statutory Compliance'],
     includes: [

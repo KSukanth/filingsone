@@ -4,7 +4,7 @@ Nothing below was invented. Each item uses existing information or is hidden unt
 
 | # | Item | Current state | Where to change it |
 | --- | --- | --- | --- |
-| 1 | **Phone / WhatsApp** `+91 91500 75369` (main, WhatsApp) and `+91 99403 43951` (second number) | Provided by the client | Admin → Contact settings (or `src/config/site.ts`) |
+| 1 | **Phone / WhatsApp** `+91 91500 75369` (calls and WhatsApp) | Provided by the client | Admin → Contact settings (or `src/config/site.ts`) |
 | 2 | **Email** `filingsoneglobal@gmail.com` | Provided by the client | Admin → Contact settings |
 | 3 | **Office address** 2/PC7B, MMDA, JJ Nagar, Mogappair, Ambattur, Tiruvallur, Tamil Nadu, India – 600037 | Provided by the client | Admin → Contact settings |
 | 4 | **Business hours** | Hidden until provided | Admin → Contact settings |

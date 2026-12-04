@@ -10,7 +10,7 @@ export function AboutSnapshot() {
       <div className="container grid items-center gap-14 lg:grid-cols-2 lg:gap-20">
         <Reveal className="relative">
           <div className="relative aspect-[5/4] overflow-hidden rounded-2xl">
-            <Image src="/images/about-meeting.jpg" alt="FilingsOne team member consulting with a client" fill sizes="(min-width: 1024px) 560px, 100vw" className="object-cover" />
+            <Image src="/images/about-meeting.jpg" alt="Modern office meeting room" fill sizes="(min-width: 1024px) 560px, 100vw" className="object-cover" />
           </div>
           <div aria-hidden="true" className="absolute -bottom-5 -right-5 -z-10 h-full w-full rounded-2xl border-2 border-brand-orange/40" />
         </Reveal>

@@ -49,8 +49,6 @@ export const defaultSettings: SiteSettings = {
   phoneDisplay: '+91 91500 75369',
   phoneE164: '919150075369',
   whatsappE164: '919150075369',
-  altPhoneDisplay: '+91 99403 43951',
-  altPhoneE164: '919940343951',
   email: 'filingsoneglobal@gmail.com',
   offices: [
     {

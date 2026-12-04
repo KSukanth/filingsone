@@ -144,7 +144,7 @@ export default async function ServicePage({ params }: { params: Promise<{ slug: 
       </section>
 
       <HowItWorks />
-      <LeadSection settings={settings} defaultService={service.slug} title={`Enquire About ${service.name}`} />
+      <LeadSection settings={settings} title={`Questions About ${service.name}?`} />
 
       <JsonLd
         data={{
