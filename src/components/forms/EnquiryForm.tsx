@@ -24,6 +24,7 @@ type Fields = {
 };
 
 const empty: Fields = { fullName: '', mobile: '', email: '', businessName: '', businessType: '', service: '', requirement: '', consent: false };
+const activeServiceValue = (value: string) => serviceOptions.some((option) => option.value === value) ? value : '';
 
 export const SUCCESS_MESSAGE =
   'Thank you for contacting FilingsOne! Your enquiry has been received. Our team will review your requirement and contact you.';
@@ -44,7 +45,7 @@ export function EnquiryForm({
   /** Tighter spacing for the homepage hero, so the whole form fits in the first screen. */
   compact?: boolean;
 }) {
-  const [values, setValues] = useState<Fields>({ ...empty, service: defaultService });
+  const [values, setValues] = useState<Fields>({ ...empty, service: activeServiceValue(defaultService) });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [honeypot, setHoneypot] = useState('');
   const { status, message, serverErrors, submit, reset, turnstileToken } = useSubmission();
@@ -102,7 +103,7 @@ export function EnquiryForm({
     }
     setErrors({});
     const ok = await submit({ ...values, formType }, honeypot);
-    if (ok) setValues({ ...empty, service: defaultService });
+    if (ok) setValues({ ...empty, service: activeServiceValue(defaultService) });
   };
 
   if (status === 'success') {

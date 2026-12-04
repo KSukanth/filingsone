@@ -32,7 +32,7 @@ export default async function LeadsLogPage({ searchParams }: { searchParams: Pro
             {rows.map((r) => (
               <tr key={r.submissionId}>
                 <td className="whitespace-nowrap px-4 py-3">{fmt.format(new Date(r.createdAt))}</td>
-                <td className="px-4 py-3 font-mono text-xs">{r.crmLeadId}</td>
+                <td className="px-4 py-3 font-mono text-xs">{r.crmLeadId.startsWith('FO-PENDING-') ? 'Awaiting CRM' : r.crmLeadId}</td>
                 <td className="px-4 py-3 capitalize">{r.formType}</td>
                 <td className="px-4 py-3">{r.summary?.service}</td>
                 <td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${r.status === 'delivered' ? 'bg-emerald-50 text-emerald-700' : r.status === 'failed' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>{r.status}{r.crmDuplicate ? ' (already in CRM)' : ''}</span></td>

@@ -393,25 +393,21 @@ export function getService(slug: string): Service | undefined {
 }
 
 export interface ServiceOption {
+  /** CRM service ID used by the form; its label is sent unchanged as service_required. */
   value: string;
-  /** What the visitor sees and what the CRM stores in service_required. */
   label: string;
-  /** 'main' = the website's service categories, 'crm' = the CRM's detailed service catalogue. */
   group: 'main' | 'crm' | 'other';
-  /** Extra search terms (main services only). */
   keywords?: string[];
 }
 
 /**
- * Values accepted for "Interested Service": the website's categories first, then every active service in
- * the CRM catalogue (src/content/crm-services.ts), then "Other". CRM entries use the CRM service id as value.
+ * The form only submits values from the CRM's active service snapshot. Broad FilingsOne page categories
+ * remain page labels; the visitor chooses a specific CRM service in the searchable form control.
  */
 export const serviceOptions: ServiceOption[] = [
-  ...services.map((s) => ({ value: s.slug, label: s.name, group: 'main' as const, keywords: [s.shortName, ...s.keywords] })),
   ...crmServices.map((s) => ({ value: s.id, label: s.name, group: 'crm' as const })),
-  { value: 'other', label: 'Other', group: 'other' },
 ];
 
 export function serviceLabel(value: string): string {
-  return serviceOptions.find((o) => o.value === value)?.label ?? 'Other';
+  return serviceOptions.find((o) => o.value === value)?.label ?? services.find((service) => service.slug === value)?.name ?? '';
 }

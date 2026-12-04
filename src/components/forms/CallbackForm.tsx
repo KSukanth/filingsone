@@ -7,12 +7,14 @@ import { useSubmission } from './useSubmission';
 import { Turnstile } from './Turnstile';
 import { Honeypot } from './Honeypot';
 import { ServiceCombobox } from './ServiceCombobox';
+import { serviceOptions } from '@/content/services';
 
 type Fields = { fullName: string; mobile: string; service: string; consent: boolean };
+const activeServiceValue = (value: string) => serviceOptions.some((option) => option.value === value) ? value : '';
 
 /** Compact "Request a Callback" form. */
 export function CallbackForm({ defaultService = '', tone = 'light' }: { defaultService?: string; tone?: 'light' | 'dark' }) {
-  const [values, setValues] = useState<Fields>({ fullName: '', mobile: '', service: defaultService, consent: false });
+  const [values, setValues] = useState<Fields>({ fullName: '', mobile: '', service: activeServiceValue(defaultService), consent: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [honeypot, setHoneypot] = useState('');
   const { status, message, serverErrors, submit, reset, turnstileToken } = useSubmission();
@@ -40,7 +42,7 @@ export function CallbackForm({ defaultService = '', tone = 'light' }: { defaultS
       return;
     }
     setErrors({});
-    if (await submit({ ...values, formType: 'callback' }, honeypot)) setValues({ fullName: '', mobile: '', service: defaultService, consent: false });
+    if (await submit({ ...values, formType: 'callback' }, honeypot)) setValues({ fullName: '', mobile: '', service: activeServiceValue(defaultService), consent: false });
   };
 
   if (status === 'success') {

@@ -1,148 +1,134 @@
-# FilingsOne Website → MNC Filings CRM integration
+# FilingsOne Partner → MNC Filings CRM
 
-Every enquiry, contact and callback form on the website creates a lead in the existing MNC Filings CRM
-(`D:\MNC_CRM\mncfilings-1`). The CRM stays the system of record; the website keeps no separate lead
-database — only a short-lived delivery outbox.
+FilingsOne is registered in the CRM as a lead-generation partner. Every supported website form continues to post to FilingsOne's own backend first. The backend saves the submission in its outbox, then sends it server-to-server to the CRM's dedicated partner endpoint. The CRM creates a normal lead in its existing Leads collection; staff continue with the regular assignment, follow-up, and conversion workflow.
 
-```
-Browser form ──► POST /api/enquiries (website, validates + anti-spam)
-                   │ 1. save to outbox (website MongoDB, status "pending")
-                   │ 2. deliver now ─────► POST {CRM}/api/integrations/website-leads  (HMAC signed)
-                   │                          └─► leads + lead_activities (+ GST triggers) in one transaction
-                   │ 3. if the CRM is down: stay queued
-                   ▼
-   /api/cron/deliver-leads (every 5 min) ── retries with backoff until delivered
+```text
+FilingsOne form
+  → POST /api/enquiries (validate + save in FilingsOne outbox)
+  → POST /api/integrations/partners/filingsone/leads (API key + idempotency key)
+  → existing CRM lead + lead_created activity
+  → Partner filter / Partner Leads view in CRM Lead Management
+  → staff assignment → follow-up → conversion → service department
 ```
 
-## What was found in the CRM (Phase 1 inspection)
+The CRM endpoint does not create a client or a GST/MCA work record. Partner leads arrive unassigned and enter the existing CRM workflow after creation.
 
-| Item | Finding |
-| --- | --- |
-| Stack | Next.js 15 App Router, MongoDB (migrated 1:1 from Supabase/PostgreSQL; `docs/mongo-data-layer.md`) |
-| Lead store | `leads` collection; columns in `src/lib/db/schema.generated.ts` |
-| Lead creation | `POST /api/leads` → `insertLead()` in `src/lib/server/leads/leads.ts` — **requires a staff session cookie and same-origin**, so it cannot be called server-to-server |
-| Lead id | Caller-supplied text, format `MNC-<year>-<12 chars>` (`src/lib/generateLeadId.ts`) |
-| Lead source | Free text; the CRM's list (`LEAD_SOURCES`) includes **"Website Enquiry"**, which is also the column default |
-| Status | Enum; the new-lead value is **"New Lead"** (there is no "New") |
-| Assignment | `assigned_staff` (name) + `assigned_staff_id` (= `user_profiles.id`) + `assigned_staff_name`, franchise taken from the staff row |
-| Follow-ups / remarks | `follow_ups` and `lead_activities` collections keyed by `lead_id` |
-| Triggers | `afterLeadInsert()` (GST conversion/history) must run in the same transaction as the insert |
-| Machine auth precedent | WhatsApp webhook: HMAC-SHA256 over the raw body |
+## CRM endpoint
 
-## What was added to the CRM (additive only — no existing file changed)
+- Method: `POST`
+- URL: `https://leads.mncindiafilings.com/api/integrations/partners/filingsone/leads`
+- Content type: `application/json`
+- Headers:
+  - `X-API-Key: <FilingsOne partner key>`
+  - `Idempotency-Key: <stable partner submission ID>`
+- Production requests require HTTPS. This is server-to-server; no CORS rule is needed.
 
-| File | Purpose |
-| --- | --- |
-| `src/app/api/integrations/website-leads/route.ts` | Public, HMAC-authenticated intake endpoint |
-| `src/lib/server/integrations/website-leads.ts` | Validation, field mapping, idempotent insert using the CRM's own `insertRow`, `afterLeadInsert` and `withTransaction` |
+The API key is generated in CRM Admin → **Partner API Management**. CRM stores its SHA-256 hash and only shows the full key once. Set the key as `FILINGS_ONE_PARTNER_API_KEY` in FilingsOne's host secret store. It must never be put in a `NEXT_PUBLIC_*` variable, page source, browser request, or source control.
 
-CRM environment variables:
+## Request format
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `WEBSITE_LEAD_WEBHOOK_SECRET` | yes | ≥ 32 chars; same value as the website's `CRM_WEBSITE_LEAD_SECRET` |
-| `WEBSITE_LEAD_ASSIGNED_STAFF_ID` | no | `user_profiles.id` of an **Active** staff member to auto-assign website leads to. Unset → leads arrive unassigned and an admin assigns them in Lead Management (the existing flow). |
-| `WEBSITE_LEAD_SOURCE` | no | Defaults to `Website Enquiry` |
-
-## Request contract
-
-`POST {CRM_BASE_URL}/api/integrations/website-leads`
-
-Headers: `Content-Type: application/json`, `X-FilingsOne-Timestamp: <unix seconds>`,
-`X-FilingsOne-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>`.
-Requests older than 5 minutes are rejected (replay protection).
+FilingsOne maps its saved form submission into the compatible `lead` object. The backend derives `partner_submission_id` from the form's stable submission token and saves it in the outbox. The same partner ID and `Idempotency-Key` are reused on every retry.
 
 ```json
 {
-  "lead_id": "MNC-2026-1D7529F733E3",
-  "submitted_at": "2026-12-03T05:10:00.000Z",
-  "form_type": "enquiry | contact | callback",
-  "name": "Arun Kumar",
-  "mobile": "9876543210",
-  "email": "arun@example.com",
-  "business_name": "Arun Traders",
-  "business_type": "Proprietorship",
-  "service": "GST Registration & Returns",
-  "requirement": "Need GST registration…",
-  "source_page": "/services/gst-registration-returns",
-  "landing_page": "/?utm_source=google",
-  "referrer": "https://www.google.com/",
-  "utm": { "source": "google", "medium": "cpc", "campaign": "gst-chennai", "term": "", "content": "" }
+  "partner_submission_id": "FO-9a8d38468e75d933c193f2e8bc0c2870ed95f6ac",
+  "lead": {
+    "date": "2026-12-03",
+    "client_name": "Arun Kumar",
+    "mobile_number": "9876543210",
+    "email": "arun@example.com",
+    "company_name": "Arun Traders",
+    "service_required": "GST Registration",
+    "business_type": "Proprietorship",
+    "requirement": "Need GST registration for a new trading business.",
+    "lead_source": "Website",
+    "assigned_staff": "",
+    "priority": "Medium",
+    "status": "New",
+    "notes": "FilingsOne form and attribution details"
+  }
 }
 ```
 
-Responses: `201 {lead_id, duplicate:false}` created · `200 {lead_id, duplicate:true}` already exists ·
-`400` invalid payload (not retried) · `401` bad/stale signature · `413` too large · `503` not configured · `500` retry.
-
 ## Field mapping
 
-| Website | CRM `leads` column |
-| --- | --- |
-| derived from submission id | `id` |
-| submission date (IST) | `date` |
-| Full Name | `client_name` |
-| Mobile (normalised to 10 digits) | `mobile_number` |
-| Email (lower-cased) | `email` |
-| Business / Company Name | `company_name` |
-| Interested Service: one of the website's 9 categories, or one of the CRM's own active services (exact `service_name` from the `services` collection, snapshot in `src/content/crm-services.ts`) | `service_required` |
-| — | `lead_source` = `Website Enquiry` |
-| — | `status` = `New Lead`, `priority` = `Warm` (CRM default) |
-| Business Type, Requirement, Source/Landing page, Referrer, UTM, timestamp | `notes` (readable block) |
-| optional default staff | `assigned_staff`, `assigned_staff_id`, `assigned_staff_name`, `franchise_id` |
-
-A `lead_activities` row (`activity_type: "lead_created"`, `performed_by: "FilingsOne Website"`) stores the
-same attribution as structured `metadata` (`source`, `service`, `form_type`, `business_type`, `source_page`,
-`landing_page`, `referrer`, `utm_*`, `submitted_at`), matching the shape the Lead Management screen writes.
-No CRM schema change was needed.
-
-## Reliability rules
-
-- **Success only when safe.** The visitor sees the success message only when the CRM confirmed the lead,
-  or the enquiry was persisted in the website outbox. If neither is possible, the form shows an error and
-  asks the visitor to retry or call/WhatsApp.
-- **Idempotency.** `lead_id = MNC-<year>-<first 12 hex of SHA-256(secret + submission id)>`. The browser
-  generates one submission id per filled form and reuses it on retries; the CRM primary key makes a
-  second insert impossible, and the CRM answers `duplicate: true`.
-- **Duplicate submissions.** Same submission id → same result. Same mobile + service + requirement within
-  10 minutes → treated as the same enquiry.
-- **Retries.** Exponential backoff (1, 2, 4 … minutes, capped at 6 hours), up to `LEAD_MAX_ATTEMPTS` (15).
-  Permanent errors (HTTP 400/403/404/409/413) stop immediately and appear as *failed* in
-  Admin → CRM delivery log, where an admin can re-queue them. Concurrent workers claim rows atomically.
-- **Privacy.** Server logs contain lead ids and status codes only, never personal data. Personal data in the
-  outbox is removed `LEAD_PII_RETENTION_DAYS` (30) days after delivery.
-
-## Scheduling the retry worker
-
-Call `POST /api/cron/deliver-leads` with `Authorization: Bearer $CRON_SECRET` every 5 minutes.
-On Netlify this is done by `netlify/functions/deliver-leads.mts`. Elsewhere use any scheduler, or run
-`SITE_URL=… CRON_SECRET=… npm run leads:deliver`.
-
-## Acceptance test
-
-`npm run test:e2e-crm -- --crm "D:/MNC_CRM/mncfilings-1"` runs the real CRM and website against a
-disposable in-memory MongoDB replica set and checks all nine acceptance items from the brief plus
-security checks. Last run: **26/26 passed**.
-
-| # | Check | How it is verified |
+| FilingsOne value | CRM field | Rule |
 | --- | --- | --- |
-| 1 | Submit an enquiry | `POST /api/enquiries` → 200, outbox status *delivered* |
-| 2 | Lead appears in CRM | Signed in as CRM admin, `GET /api/leads?id=…` |
-| 3 | Contact details | name, normalised mobile, lower-cased email, company |
-| 4 | Service category | `service_required = "GST Registration & Returns"` |
-| 5 | Lead source | `Website Enquiry` |
-| 6 | Status | `New Lead` |
-| 7 | Staff assignment | `assigned_staff(_id)` set; the staff member sees it in “my leads” |
-| 8 | Follow-up | Staff adds a follow-up and moves the lead to *Contacted* via the CRM API |
-| 9 | Retry after CRM failure | CRM stopped → visitor still gets success, enquiry *pending*; retries back off; CRM restarted → cron delivers exactly one lead; forced re-delivery → `duplicate: true`, still one lead |
-| + | Security | wrong signature → 401, stale signature → 401, cron without secret → 401, honeypot / instant submit rejected, 6th submission per minute per IP → 429, invalid phone/email → 422 |
+| Submission timestamp | `lead.date` | Converted to the actual submission date in India time. |
+| Full name | `lead.client_name` | Trimmed and validated. |
+| Mobile | `lead.mobile_number` | Normalized to 10 digits. |
+| Email | `lead.email` | Optional at the CRM API; validated when present. |
+| Business / company name | `lead.company_name` | Optional. |
+| Chosen active CRM service | `lead.service_required` | Must be an active service in the CRM. The website's searchable picker uses the imported active service catalogue. Broad website page categories are not submitted as CRM services. |
+| Business type | `lead.business_type` | Preserved when present. |
+| Customer requirement | `lead.requirement` | Preserved in the existing lead field. |
+| Form type, selected service, page, referrer, UTM, submission timestamp | `lead.notes` | Preserved as readable attribution notes. |
+| Incoming source | `lead.lead_source` | Ignored by CRM. CRM sets `FilingsOne Partner`. |
+| Incoming status | `lead.status` | Ignored by CRM. CRM sets its supported new-lead value, `New Lead`. |
+| Incoming staff | `lead.assigned_staff` | Ignored by CRM. The lead starts unassigned. |
+| Incoming priority | `lead.priority` | Ignored by CRM. CRM uses its supported default, `Warm`. |
 
-The test fast-forwards the retry backoff timestamp instead of waiting minutes; everything else runs as in production.
+CRM's current enum values differ from the sample labels `New` and `Medium`, so the receiver uses `New Lead` and `Warm` to preserve existing validation and workflows.
 
-### Verifying against the real CRM after deployment
+## Responses and errors
 
-1. Set the env vars on both sides and deploy the CRM change.
-2. Submit the website form with a test name such as “FilingsOne Test”.
-3. In CRM → Lead Management filter source *Website Enquiry*: check details, service, status *New Lead*.
-4. Assign staff (or confirm the auto-assignment), add a follow-up, then delete the test lead.
-5. Temporarily set a wrong `CRM_BASE_URL` on the website, submit again, confirm it shows as *pending* in
-   Admin → CRM delivery log, restore the URL and confirm the cron delivers it.
+New lead: `201 Created`
+
+```json
+{
+  "success": true,
+  "message": "Lead created successfully",
+  "data": {
+    "lead_id": "MNC-2026-...",
+    "partner": "FilingsOne",
+    "lead_source": "FilingsOne Partner",
+    "service_required": "GST Registration",
+    "status": "New Lead",
+    "assigned_staff": "Unassigned",
+    "priority": "Warm",
+    "duplicate": false
+  }
+}
+```
+
+Replayed submission: `200 OK`, same `data.lead_id`, with `duplicate: true`. The CRM uses partner ID plus submission ID and idempotency key; a customer's mobile number alone is never used to block a new service enquiry.
+
+| HTTP | Handling |
+| --- | --- |
+| `400` | Correct malformed JSON or missing required fields; do not retry unchanged. |
+| `401` | Check the API key in FilingsOne's secret store. |
+| `403` | CRM Admin must enable or restore the FilingsOne partner. |
+| `409` | The same ID/key was reused with changed data; investigate and keep the original reference. |
+| `422` | Correct the service or field mapping. Only active CRM service names are accepted. |
+| `429` | Retry after `Retry-After`. |
+| `500` | Temporary CRM processing failure; retry with the same IDs. |
+
+Errors use `{ "success": false, "error": { "code": "...", "message": "..." } }` and do not return secrets or internal stack traces.
+
+## FilingsOne persistence and retries
+
+- `POST /api/enquiries` validates the form and stores the original payload in the FilingsOne `enquiries` outbox before delivery.
+- If CRM confirms with `200` or `201`, the outbox status becomes `delivered` and it stores the CRM-generated lead ID.
+- Network errors, `408`, `429`, and `5xx` remain queued for exponential retries, capped at six hours and 15 attempts. The same partner submission ID is reused.
+- Permanent `4xx` responses become `failed` and appear in FilingsOne Admin → **CRM delivery log**. An authorized administrator can safely requeue them after correcting configuration or service mapping.
+- Concurrent workers atomically claim queued records. CRM unique indexes make repeated requests safe.
+- PII in delivered outbox payloads is redacted after `LEAD_PII_RETENTION_DAYS` (default 30); logs retain a minimal service/reference summary.
+- Configure `MONGO_WEB_URI` and `MONGO_WEB_DATABASE` in production. If CRM is unavailable while the outbox database is also unavailable, FilingsOne cannot durably queue the enquiry and returns an error instead of claiming success.
+
+The retry worker runs every five minutes through the Netlify scheduled function or a scheduler calling `POST /api/cron/deliver-leads` with `Authorization: Bearer $CRON_SECRET`.
+
+## Configuration and rollout
+
+1. Deploy the CRM partner endpoint, partner API management page, and lead schema migration.
+2. In CRM Admin → **Partner API Management**, generate the FilingsOne API key and enable the partner.
+3. Set FilingsOne's server secrets: `CRM_BASE_URL=https://leads.mncindiafilings.com`, `FILINGS_ONE_PARTNER_API_KEY`, `MONGO_WEB_URI`, `MONGO_WEB_DATABASE`, and `CRON_SECRET`.
+4. Keep the key out of browser variables and deploy FilingsOne over HTTPS.
+5. Refresh `src/content/crm-services.ts` from the CRM's active service catalogue before release; this keeps the form's service choices aligned with CRM validation.
+6. Run the local end-to-end acceptance test with disposable MongoDB and CRM data.
+7. After both deployments, send an approved test submission and confirm its CRM lead ID in CRM Lead Management and the partner log.
+
+Do not test against production with dummy leads. No production key is included in this repository. A live integration is complete only after a real, approved form submission has been confirmed in the production CRM.
+
+## Postman
+
+The CRM Postman collection is in the CRM repository at `mncfilings-1/docs/filingsone-partner.postman_collection.json`. Use a non-production CRM, set its `baseUrl` and `partnerApiKey`, and select active service labels in the supplied test requests.
