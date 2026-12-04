@@ -21,8 +21,8 @@ export interface CrmLeadPayload {
 }
 
 export type CrmDeliveryResult =
-  | { ok: true; leadId: string; duplicate: boolean }
-  | { ok: false; retryable: boolean; status: number | null; error: string };
+  | { ok: true; leadId: string; duplicate: boolean; status: number }
+  | { ok: false; retryable: boolean; status: number | null; error: string; retryAfterMs?: number };
 
 const endpoint = '/api/integrations/partners/filingsone/leads';
 const TIMEOUT_MS = Number(process.env.CRM_TIMEOUT_MS || 8000);
@@ -76,13 +76,18 @@ function requestBody(payload: CrmLeadPayload, partnerSubmissionId: string): stri
       service_required: payload.service,
       business_type: payload.business_type,
       requirement: payload.requirement,
-      lead_source: 'Website',
-      assigned_staff: '',
-      priority: 'Medium',
-      status: 'New',
       notes: notesFor(payload),
     },
   });
+}
+
+function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const seconds = Number(value.trim());
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 30 * 24 * 60 * 60 * 1000);
+  const date = Date.parse(value);
+  if (!Number.isFinite(date) || date <= now) return undefined;
+  return Math.min(date - now, 30 * 24 * 60 * 60 * 1000);
 }
 
 export async function deliverToCrm(
@@ -124,16 +129,23 @@ export async function deliverToCrm(
     };
     const leadId = data.data?.lead_id;
     if (response.ok && data.success === true && typeof leadId === 'string' && leadId) {
-      return { ok: true, leadId, duplicate: Boolean(data.data?.duplicate) };
+      return { ok: true, leadId, duplicate: Boolean(data.data?.duplicate), status: response.status };
     }
     if (response.ok) return { ok: false, retryable: true, status: response.status, error: 'CRM response did not confirm a lead ID.' };
 
     const retryable = response.status >= 500 || response.status === 408 || response.status === 429;
-    const message = typeof data.error === 'string' ? data.error : data.error?.message;
-    return { ok: false, retryable, status: response.status, error: (message || `CRM returned HTTP ${response.status}.`).slice(0, 300) };
+    const errorCode = typeof data.error === 'object' && data.error && typeof data.error.code === 'string'
+      && /^[a-z0-9_-]{1,64}$/i.test(data.error.code) ? ` (${data.error.code})` : '';
+    return {
+      ok: false,
+      retryable,
+      status: response.status,
+      error: `CRM returned HTTP ${response.status}${errorCode}.`,
+      ...(response.status === 429 ? { retryAfterMs: parseRetryAfter(response.headers.get('retry-after')) } : {}),
+    };
   } catch (error) {
-    const message = error instanceof Error ? (error.name === 'AbortError' ? 'CRM request timed out.' : error.message) : 'Network error.';
-    return { ok: false, retryable: true, status: null, error: message.slice(0, 300) };
+    const timedOut = error instanceof Error && error.name === 'AbortError';
+    return { ok: false, retryable: true, status: null, error: timedOut ? 'CRM request timed out.' : 'CRM network request failed.' };
   } finally {
     clearTimeout(timer);
   }

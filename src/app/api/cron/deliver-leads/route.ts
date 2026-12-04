@@ -22,6 +22,15 @@ function authorised(request: NextRequest): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+function safeErrorCode(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'unknown';
+  const value = error as { code?: unknown; name?: unknown };
+  if (typeof value.code === 'number') return `E${value.code}`;
+  if (typeof value.code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value.code)) return value.code;
+  if (typeof value.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(value.name)) return value.name;
+  return 'unknown';
+}
+
 async function handle(request: NextRequest) {
   if (!authorised(request)) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
   try {
@@ -30,7 +39,7 @@ async function handle(request: NextRequest) {
     logEvent('info', 'cron.deliver_leads', { ...stats, redacted });
     return NextResponse.json({ ...stats, redacted }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
-    logEvent('error', 'cron.deliver_leads_failed', { message: (error as Error).message });
+    logEvent('error', 'cron.deliver_leads_failed', { errorCode: safeErrorCode(error) });
     return NextResponse.json({ error: 'Queue processing failed.' }, { status: 500 });
   }
 }

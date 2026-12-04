@@ -104,7 +104,7 @@ export async function acceptSubmission(input: SubmissionInput): Promise<AcceptRe
   try {
     col = await enquiries();
   } catch (error) {
-    logEvent('error', 'outbox.db_unavailable', { message: (error as Error).message });
+    logEvent('error', 'outbox.db_unavailable', { errorCode: safeErrorCode(error) });
     const result = await deliverToCrm(payload, partnerSubmissionId);
     logDelivery(payload.lead_id, result, 1);
     return result.ok ? { ok: true, state: 'delivered', reference: result.leadId } : { ok: false, error: 'unavailable' };
@@ -146,7 +146,7 @@ export async function acceptSubmission(input: SubmissionInput): Promise<AcceptRe
       const again = await col.findOne({ submissionId: input.submissionId });
       if (again) return { ok: true, state: 'duplicate', reference: again.crmLeadId };
     }
-    logEvent('error', 'outbox.insert_failed', { message: (error as Error).message });
+    logEvent('error', 'outbox.insert_failed', { errorCode: safeErrorCode(error) });
     const result = await deliverToCrm(payload, partnerSubmissionId);
     logDelivery(payload.lead_id, result, 1);
     return result.ok ? { ok: true, state: 'delivered', reference: result.leadId } : { ok: false, error: 'unavailable' };
@@ -169,7 +169,7 @@ async function attemptDelivery(col: Collection<EnquiryDoc>, doc: EnquiryDoc): Pr
   if (result.ok) {
     await col.updateOne(
       { submissionId: doc.submissionId },
-      { $set: { status: 'delivered', crmLeadId: result.leadId, partnerSubmissionId, attempts, deliveredAt: now, updatedAt: now, lastError: null, lastStatus: 200, lockedUntil: null, crmDuplicate: result.duplicate } },
+      { $set: { status: 'delivered', crmLeadId: result.leadId, partnerSubmissionId, attempts, deliveredAt: now, updatedAt: now, lastError: null, lastStatus: result.status, lockedUntil: null, crmDuplicate: result.duplicate } },
     );
     return result.leadId;
   }
@@ -179,16 +179,21 @@ async function attemptDelivery(col: Collection<EnquiryDoc>, doc: EnquiryDoc): Pr
     {
       $set: {
         status: exhausted ? 'failed' : 'pending',
+        partnerSubmissionId,
         attempts,
         lastError: result.error,
         lastStatus: result.status,
-        nextAttemptAt: new Date(now.getTime() + backoffMs(attempts)),
+        nextAttemptAt: new Date(now.getTime() + (result.status === 429 && result.retryAfterMs !== undefined
+          ? result.retryAfterMs
+          : backoffMs(attempts))),
         lockedUntil: null,
         updatedAt: now,
       },
     },
   );
-  if (exhausted) logEvent('error', 'outbox.delivery_failed_permanently', { lead: doc.crmLeadId, attempts, status: result.status, error: result.error });
+  if (exhausted) logEvent('error', 'outbox.delivery_failed_permanently', {
+    lead: doc.crmLeadId, attempts, status: result.status, errorClass: deliveryErrorClass(result),
+  });
   return null;
 }
 
@@ -256,6 +261,27 @@ export async function outboxCounts() {
 }
 
 function logDelivery(leadId: string, result: CrmDeliveryResult, attempt: number) {
-  if (result.ok) logEvent('info', 'crm.lead_delivered', { lead: result.leadId || leadId, attempt, duplicate: result.duplicate });
-  else logEvent('warn', 'crm.lead_delivery_failed', { lead: leadId, attempt, status: result.status, retryable: result.retryable, error: result.error });
+  if (result.ok) logEvent('info', 'crm.lead_delivered', { lead: result.leadId || leadId, attempt, status: result.status, duplicate: result.duplicate });
+  else logEvent('warn', 'crm.lead_delivery_failed', {
+    lead: leadId, attempt, status: result.status, retryable: result.retryable, errorClass: deliveryErrorClass(result),
+  });
+}
+
+function deliveryErrorClass(result: Extract<CrmDeliveryResult, { ok: false }>): string {
+  if (result.status === 401 || result.status === 403) return 'authentication';
+  if (result.status === 429) return 'rate_limit';
+  if (result.status !== null && result.status >= 500) return 'server_error';
+  if (result.status !== null) return 'http_client_error';
+  if (/configured|invalid/i.test(result.error)) return 'configuration';
+  if (/timed out/i.test(result.error)) return 'timeout';
+  return 'network';
+}
+
+function safeErrorCode(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'unknown';
+  const value = error as { code?: unknown; name?: unknown };
+  if (typeof value.code === 'number') return `E${value.code}`;
+  if (typeof value.code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value.code)) return value.code;
+  if (typeof value.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(value.name)) return value.name;
+  return 'unknown';
 }
