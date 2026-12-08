@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import type { Collection, Db } from 'mongodb';
 import { getDb, isDatabaseConfigured } from '@/lib/db';
-import { crmLeadIdFor, deliverToCrm, isCrmConfigured, type CrmDeliveryResult, type CrmLeadPayload } from '@/lib/crm/client';
+import { crmLeadIdFor, deliverToCrm, isCrmConfigured, partnerSubmissionIdFor, type CrmDeliveryResult, type CrmLeadPayload } from '@/lib/crm/client';
 import { serviceLabel } from '@/content/services';
 import { normalizeIndianMobile, type SubmissionInput } from './schema';
 import { logEvent } from '@/lib/log';
@@ -23,6 +23,8 @@ export type EnquiryStatus = 'pending' | 'delivered' | 'failed';
 
 export interface EnquiryDoc {
   submissionId: string;
+  /** Backend-derived immutable reference sent to the CRM and reused for every retry. */
+  partnerSubmissionId?: string;
   crmLeadId: string;
   formType: SubmissionInput['formType'];
   payload: CrmLeadPayload | null;
@@ -89,22 +91,23 @@ function dedupeKeyFor(payload: CrmLeadPayload): string {
 export async function acceptSubmission(input: SubmissionInput): Promise<AcceptResult> {
   const now = new Date();
   const payload = buildPayload(input, now);
+  const partnerSubmissionId = partnerSubmissionIdFor(input.submissionId);
 
   if (!isDatabaseConfigured()) {
     // No outbox available: success only if the CRM confirms immediately.
-    const result = await deliverToCrm(payload);
+    const result = await deliverToCrm(payload, partnerSubmissionId);
     logDelivery(payload.lead_id, result, 1);
-    return result.ok ? { ok: true, state: 'delivered', reference: payload.lead_id } : { ok: false, error: 'unavailable' };
+    return result.ok ? { ok: true, state: 'delivered', reference: result.leadId } : { ok: false, error: 'unavailable' };
   }
 
   let col: Collection<EnquiryDoc>;
   try {
     col = await enquiries();
   } catch (error) {
-    logEvent('error', 'outbox.db_unavailable', { message: (error as Error).message });
-    const result = await deliverToCrm(payload);
+    logEvent('error', 'outbox.db_unavailable', { errorCode: safeErrorCode(error) });
+    const result = await deliverToCrm(payload, partnerSubmissionId);
     logDelivery(payload.lead_id, result, 1);
-    return result.ok ? { ok: true, state: 'delivered', reference: payload.lead_id } : { ok: false, error: 'unavailable' };
+    return result.ok ? { ok: true, state: 'delivered', reference: result.leadId } : { ok: false, error: 'unavailable' };
   }
 
   // Same submission retried by the browser (double click, network retry): return the stored state.
@@ -118,6 +121,7 @@ export async function acceptSubmission(input: SubmissionInput): Promise<AcceptRe
 
   const doc: EnquiryDoc = {
     submissionId: input.submissionId,
+    partnerSubmissionId,
     crmLeadId: payload.lead_id,
     formType: input.formType,
     payload,
@@ -142,30 +146,32 @@ export async function acceptSubmission(input: SubmissionInput): Promise<AcceptRe
       const again = await col.findOne({ submissionId: input.submissionId });
       if (again) return { ok: true, state: 'duplicate', reference: again.crmLeadId };
     }
-    logEvent('error', 'outbox.insert_failed', { message: (error as Error).message });
-    const result = await deliverToCrm(payload);
+    logEvent('error', 'outbox.insert_failed', { errorCode: safeErrorCode(error) });
+    const result = await deliverToCrm(payload, partnerSubmissionId);
     logDelivery(payload.lead_id, result, 1);
-    return result.ok ? { ok: true, state: 'delivered', reference: payload.lead_id } : { ok: false, error: 'unavailable' };
+    return result.ok ? { ok: true, state: 'delivered', reference: result.leadId } : { ok: false, error: 'unavailable' };
   }
 
   // Persisted: the enquiry is safe. Try to deliver now (we already hold the lock).
-  const delivered = await attemptDelivery(col, doc);
-  return { ok: true, state: delivered ? 'delivered' : 'queued', reference: payload.lead_id };
+  const crmLeadId = await attemptDelivery(col, doc);
+  return { ok: true, state: crmLeadId ? 'delivered' : 'queued', reference: crmLeadId ?? payload.lead_id };
 }
 
-/** Attempts delivery of a claimed enquiry and records the outcome. Returns true if the CRM confirmed. */
-async function attemptDelivery(col: Collection<EnquiryDoc>, doc: EnquiryDoc): Promise<boolean> {
-  if (!doc.payload) return false;
+/** Attempts delivery of a claimed enquiry and records the outcome. Returns the confirmed CRM lead ID. */
+async function attemptDelivery(col: Collection<EnquiryDoc>, doc: EnquiryDoc): Promise<string | null> {
+  if (!doc.payload) return null;
   const attempts = doc.attempts + 1;
-  const result = await deliverToCrm(doc.payload);
-  logDelivery(doc.crmLeadId, result, attempts);
+  // Older outbox rows predate the explicit field; derive the same stable value from their saved submission ID.
+  const partnerSubmissionId = doc.partnerSubmissionId ?? partnerSubmissionIdFor(doc.submissionId);
+  const result = await deliverToCrm(doc.payload, partnerSubmissionId);
+  logDelivery(result.ok ? result.leadId : doc.crmLeadId, result, attempts);
   const now = new Date();
   if (result.ok) {
     await col.updateOne(
       { submissionId: doc.submissionId },
-      { $set: { status: 'delivered', attempts, deliveredAt: now, updatedAt: now, lastError: null, lastStatus: 200, lockedUntil: null, crmDuplicate: result.duplicate } },
+      { $set: { status: 'delivered', crmLeadId: result.leadId, partnerSubmissionId, attempts, deliveredAt: now, updatedAt: now, lastError: null, lastStatus: result.status, lockedUntil: null, crmDuplicate: result.duplicate } },
     );
-    return true;
+    return result.leadId;
   }
   const exhausted = !result.retryable || attempts >= MAX_ATTEMPTS;
   await col.updateOne(
@@ -173,17 +179,22 @@ async function attemptDelivery(col: Collection<EnquiryDoc>, doc: EnquiryDoc): Pr
     {
       $set: {
         status: exhausted ? 'failed' : 'pending',
+        partnerSubmissionId,
         attempts,
         lastError: result.error,
         lastStatus: result.status,
-        nextAttemptAt: new Date(now.getTime() + backoffMs(attempts)),
+        nextAttemptAt: new Date(now.getTime() + (result.status === 429 && result.retryAfterMs !== undefined
+          ? result.retryAfterMs
+          : backoffMs(attempts))),
         lockedUntil: null,
         updatedAt: now,
       },
     },
   );
-  if (exhausted) logEvent('error', 'outbox.delivery_failed_permanently', { lead: doc.crmLeadId, attempts, status: result.status, error: result.error });
-  return false;
+  if (exhausted) logEvent('error', 'outbox.delivery_failed_permanently', {
+    lead: doc.crmLeadId, attempts, status: result.status, errorClass: deliveryErrorClass(result),
+  });
+  return null;
 }
 
 /** Claims and delivers due enquiries. Safe to run concurrently (claims are atomic). */
@@ -250,6 +261,27 @@ export async function outboxCounts() {
 }
 
 function logDelivery(leadId: string, result: CrmDeliveryResult, attempt: number) {
-  if (result.ok) logEvent('info', 'crm.lead_delivered', { lead: leadId, attempt, duplicate: result.duplicate });
-  else logEvent('warn', 'crm.lead_delivery_failed', { lead: leadId, attempt, status: result.status, retryable: result.retryable, error: result.error });
+  if (result.ok) logEvent('info', 'crm.lead_delivered', { lead: result.leadId || leadId, attempt, status: result.status, duplicate: result.duplicate });
+  else logEvent('warn', 'crm.lead_delivery_failed', {
+    lead: leadId, attempt, status: result.status, retryable: result.retryable, errorClass: deliveryErrorClass(result),
+  });
+}
+
+function deliveryErrorClass(result: Extract<CrmDeliveryResult, { ok: false }>): string {
+  if (result.status === 401 || result.status === 403) return 'authentication';
+  if (result.status === 429) return 'rate_limit';
+  if (result.status !== null && result.status >= 500) return 'server_error';
+  if (result.status !== null) return 'http_client_error';
+  if (/configured|invalid/i.test(result.error)) return 'configuration';
+  if (/timed out/i.test(result.error)) return 'timeout';
+  return 'network';
+}
+
+function safeErrorCode(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'unknown';
+  const value = error as { code?: unknown; name?: unknown };
+  if (typeof value.code === 'number') return `E${value.code}`;
+  if (typeof value.code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value.code)) return value.code;
+  if (typeof value.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(value.name)) return value.name;
+  return 'unknown';
 }

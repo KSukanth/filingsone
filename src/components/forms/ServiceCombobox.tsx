@@ -6,8 +6,8 @@ import { serviceOptions, type ServiceOption } from '@/content/services';
 
 /**
  * Searchable "Interested Service" picker (WAI-ARIA combobox + listbox).
- * Typing filters the website's categories and the CRM's full service catalogue as you type:
- * names starting with the text first, then words starting with it, then anywhere in the name,
+ * Typing filters the CRM's active service catalogue as you type:
+ * matches are ranked by service-name prefix, matching word, and substring.
  * then matches on search keywords (e.g. "loan" → Business Loan Assistance, DSCR Report).
  * Only a picked option sets the value, so the form always sends a valid CRM service.
  */
@@ -38,7 +38,7 @@ function filterOptions(query: string): Scored[] {
   if (!tokens.length) return serviceOptions.map((option) => ({ option, score: 0 }));
   const groupRank = { main: 0, crm: 1, other: 2 } as const;
   return serviceOptions
-    .map((option) => ({ option, score: option.group === 'other' ? -1 : scoreOption(option, tokens) }))
+    .map((option) => ({ option, score: scoreOption(option, tokens) }))
     .filter((r) => r.score >= 0)
     .sort((a, b) => a.score - b.score || groupRank[a.option.group] - groupRank[b.option.group] || a.option.label.localeCompare(b.option.label));
 }
@@ -104,13 +104,7 @@ export function ServiceCombobox({
 
   const results = useMemo(() => filterOptions(typed ? query : ''), [query, typed]);
   const showGroups = !typed || !norm(query);
-  const otherOption = serviceOptions.find((o) => o.group === 'other')!;
-
-  // Visible options in order (the list always ends with "Other").
-  const visible = useMemo(() => {
-    const list = results.map((r) => r.option).filter((o) => o.group !== 'other');
-    return [...list, otherOption];
-  }, [results, otherOption]);
+  const visible = useMemo(() => results.map((r) => r.option), [results]);
 
   useEffect(() => {
     if (!open) return;
@@ -210,9 +204,7 @@ export function ServiceCombobox({
   };
 
   let index = -1;
-  const mainOpts = visible.filter((o) => o.group === 'main');
-  const crmOpts = visible.filter((o) => o.group === 'crm');
-  const matchCount = visible.length - 1;
+  const matchCount = visible.length;
 
   return (
     <div ref={wrapRef} className="relative">
@@ -298,21 +290,17 @@ export function ServiceCombobox({
               ? 'Start typing to search, e.g. GST, FSSAI, Trademark'
               : matchCount
                 ? `${matchCount} matching service${matchCount === 1 ? '' : 's'}`
-                : `No service matches “${query.trim()}”. Choose Other and describe it below.`}
+                : `No active CRM service matches “${query.trim()}”. Search by its exact name and describe the details below.`}
           </p>
           <ul ref={listRef} id={listId} role="listbox" aria-label="Services" className="max-h-64 overflow-y-auto overscroll-contain p-1.5">
             {showGroups ? (
               <>
-                <li role="presentation" className="px-3 pb-1 pt-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.12em] text-ink-soft">Main services</li>
-                {mainOpts.map((o) => renderOption(o, ++index))}
-                <li role="presentation" className="mt-1 border-t border-line px-3 pb-1 pt-2.5 text-[0.6875rem] font-bold uppercase tracking-[0.12em] text-ink-soft">All services (A–Z)</li>
-                {crmOpts.map((o) => renderOption(o, ++index))}
+                <li role="presentation" className="px-3 pb-1 pt-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.12em] text-ink-soft">Active CRM services (A–Z)</li>
+                {visible.map((o) => renderOption(o, ++index))}
               </>
             ) : (
-              visible.slice(0, -1).map((o) => renderOption(o, ++index))
+              visible.map((o) => renderOption(o, ++index))
             )}
-            <li role="presentation" className="my-1 border-t border-line" />
-            {renderOption(otherOption, ++index)}
           </ul>
         </div>
       )}

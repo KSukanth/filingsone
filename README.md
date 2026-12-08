@@ -30,7 +30,7 @@ npm run dev                    # http://localhost:3000
 The public site runs with no environment at all, using the defaults in `src/config/site.ts`.
 To accept enquiries you need, at minimum:
 
-- `CRM_BASE_URL` and `CRM_WEBSITE_LEAD_SECRET` (the same secret as the CRM's `WEBSITE_LEAD_WEBHOOK_SECRET`)
+- `CRM_BASE_URL` and `FILINGS_ONE_PARTNER_API_KEY` (the API key generated in CRM → Partner API Management)
 - `MONGO_WEB_URI` and `MONGO_WEB_DATABASE` (the outbox; without it the form succeeds only while the CRM is reachable)
 - `CRON_SECRET`, with a scheduler calling `/api/cron/deliver-leads` every 5 minutes
 
@@ -46,12 +46,12 @@ MONGO_WEB_URI=… MONGO_WEB_DATABASE=… npm run cms:seed   # categories + 5 dra
 | Path | What |
 | --- | --- |
 | `src/config/site.ts` | Brand, default contact details, navigation, WhatsApp helpers |
-| `src/content/services.ts` | Service catalogue (cards, pages, search, form options, CRM service names) |
-| `src/content/crm-services.ts` | The CRM's active service catalogue, shown in the searchable "Interested Service" picker. Refresh it with `npm run services:import -- <export of the CRM services collection>.json` |
+| `src/content/services.ts` | Website service pages and the active CRM services accepted by enquiry forms |
+| `src/content/crm-services.ts` | Snapshot of the CRM's active service catalogue shown in the searchable "Interested Service" picker. Refresh it with `npm run services:import -- <export of the CRM services collection>.json` |
 | `src/content/home.ts` | Homepage copy, FAQ, industries, business types |
 | `src/content/legal.ts` | Legal page drafts |
 | `src/lib/leads/` | Shared form schema (client + server) and the CRM outbox |
-| `src/lib/crm/client.ts` | Signed server-to-server CRM client |
+| `src/lib/crm/client.ts` | Server-to-server CRM partner API client |
 | `src/lib/cms/` | Settings, SEO overrides, articles, service copy overrides, media (GridFS), Markdown |
 | `src/app/api/` | `enquiries`, `cron/deliver-leads`, `media/[id]`, `health` |
 | `scripts/` | Admin hash, CMS seed, manual queue run, end-to-end CRM acceptance test |
@@ -67,7 +67,7 @@ npm run test:e2e-crm -- --crm "D:/MNC_CRM/mncfilings-1"   # real CRM + website o
 
 ## Deployment
 
-1. Deploy the two new CRM files (see [docs/CRM-INTEGRATION.md](docs/CRM-INTEGRATION.md)) and set `WEBSITE_LEAD_WEBHOOK_SECRET` on the CRM.
+1. Deploy the CRM partner endpoint and partner management page (see [docs/CRM-INTEGRATION.md](docs/CRM-INTEGRATION.md)); generate and enable the FilingsOne key in CRM Admin.
 2. Deploy this site (Netlify config included; any Node 20+ host works) over HTTPS. Set the env vars from `.env.example`.
 3. Set `NEXT_PUBLIC_ALLOW_INDEXING=true` only on the production domain. Until then `robots.txt` blocks crawlers.
 4. Schedule the retry worker. On Netlify, `netlify/functions/deliver-leads.mts` does it automatically.
@@ -78,7 +78,7 @@ npm run test:e2e-crm -- --crm "D:/MNC_CRM/mncfilings-1"   # real CRM + website o
 
 ## Security notes
 
-- CRM secrets are server-only. Requests are HMAC-signed with a timestamp and checked in constant time.
+- The CRM partner API key is server-only and sent only from this website's backend over HTTPS. CRM stores only its hash.
 - Forms: Zod validation on client and server, honeypot, minimum fill time, optional Turnstile, per-IP rate limits
   (5/min, 20/hour), same-origin check, idempotent submission ids.
 - Admin: bcrypt password, HMAC-signed HttpOnly SameSite=Strict cookie (8 h), login rate limit, a session check in

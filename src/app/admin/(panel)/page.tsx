@@ -39,7 +39,7 @@ export default async function AdminDashboard() {
         </div>
         <div className="rounded-xl border border-line bg-white p-5">
           <h2 className="text-base font-bold">Lead management</h2>
-          <p className="mt-2 text-sm text-ink-muted">Website enquiries are created in the CRM with lead source “Website Enquiry” and status “New Lead”. Assign staff and add follow-ups there.</p>
+          <p className="mt-2 text-sm text-ink-muted">FilingsOne enquiries are created in the CRM with source “FilingsOne Partner” and status “New Lead”. Assign staff and add follow-ups there.</p>
           {crmUrl && <a href={`${crmUrl}/lead-management`} target="_blank" rel="noopener noreferrer" className="link-arrow mt-3">Open CRM Lead Management</a>}
         </div>
       </div>
